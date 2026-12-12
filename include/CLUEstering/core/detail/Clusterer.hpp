@@ -380,7 +380,7 @@ inline AssociationMap<Device> Clusterer<Ndim, DataType, AllocatorType, Reproduci
     Queue& queue, const clue::PointsDevice<Ndim, InputType>& d_points) {
   auto clusters = clue::get_clusters(queue, d_points, m_allocator);
   if constexpr (Reproducible) {
-    clusters.template sort_bins<internal::Acc>(queue);
+    clusters.template sort_values<internal::Acc>(queue, m_allocator);
     alpaka::wait(queue);
   }
   return clusters;
@@ -427,7 +427,7 @@ Clusterer<Ndim, DataType, AllocatorType, Reproducible>::getSampleAssociations(
       d_points.n_clusters(),
       m_allocator);
   if constexpr (Reproducible) {
-    associations.template sort_bins<internal::Acc>(queue);
+    associations.template sort_values<internal::Acc>(queue, m_allocator);
     alpaka::wait(queue);
   }
   return associations;

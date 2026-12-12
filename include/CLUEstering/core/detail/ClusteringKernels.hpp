@@ -352,14 +352,23 @@ namespace detail {
     }
   };
 
-  // Per seed: writes it at its rank among the seeds in point order, and its batch item if events
-  // is not null. seed_end is the inclusive scan of is_seed. event_offsets holds batch_size + 1
-  // offsets.
-  struct KernelOrderSeeds {
+  // Per point: the cluster index of a seed is its rank among the seeds in point order, -1 for the
+  // other points. On input cluster_index holds the inclusive scan of is_seed.
+  struct KernelRankSeeds {
+    template <typename TAcc, std::size_t Ndim, std::floating_point TData>
+    ALPAKA_FN_ACC void operator()(const TAcc& acc, PointsView<Ndim, TData> points) const {
+      for (auto i : alpaka::uniformElements(acc, points.size())) {
+        points.cluster_index()[i] = points.is_seed()[i] ? points.cluster_index()[i] - 1 : -1;
+      }
+    }
+  };
+
+  // Per seed: writes it in the seed array at its cluster index, and its batch item if events is
+  // not null. event_offsets holds batch_size + 1 offsets.
+  struct KernelSeedsFromRanks {
     template <typename TAcc, std::size_t Ndim, std::floating_point TData>
     ALPAKA_FN_ACC void operator()(const TAcc& acc,
                                   PointsView<Ndim, TData> points,
-                                  const int32_t* seed_end,
                                   int32_t* seeds,
                                   int32_t* events,
                                   const std::size_t* event_offsets,
@@ -367,8 +376,8 @@ namespace detail {
       for (auto i : alpaka::uniformElements(acc, points.size())) {
         if (!points.is_seed()[i])
           continue;
-        const auto rank = seed_end[i] - 1;
-        seeds[rank] = static_cast<int32_t>(i);
+        const auto cluster = points.cluster_index()[i];
+        seeds[cluster] = static_cast<int32_t>(i);
         if (events != nullptr) {
           // the batch item e such that event_offsets[e] <= i < event_offsets[e + 1]
           std::size_t lo = 0;
@@ -380,7 +389,7 @@ namespace detail {
             else
               hi = mid;
           }
-          events[rank] = static_cast<int32_t>(lo);
+          events[cluster] = static_cast<int32_t>(lo);
         }
       }
     }
@@ -462,40 +471,51 @@ namespace detail {
         queue, work_division, KernelFindClusters{}, seeds.view(), points, min_density);
   }
 
-  // Puts the seeds in point order, so that the cluster indexes do not depend on the order in which
-  // the threads find the seeds. With events, also the batch item of each seed. It must run after
-  // the seeds are found and before the points are assigned to the clusters.
+  // Numbers the clusters by the order of their seeds in the points, so that the cluster indexes
+  // do not depend on the order in which the threads find the seeds. It must run before the
+  // points are assigned to the clusters.
   template <concepts::accelerator TAcc,
             concepts::queue TQueue,
             std::size_t Ndim,
-            std::floating_point TData,
-            concepts::allocator TAllocator = DefaultAllocator>
-  inline void orderSeeds(TQueue& queue,
-                         std::size_t block_size,
-                         clue::internal::SeedArray<>& seeds,
-                         PointsView<Ndim, TData> points,
-                         int32_t* events = nullptr,
-                         const std::size_t* event_offsets = nullptr,
-                         std::size_t batch_size = 0,
-                         const TAllocator& allocator = TAllocator{}) {
+            std::floating_point TData>
+  inline void rankSeeds(TQueue& queue, std::size_t block_size, PointsView<Ndim, TData> points) {
     const auto npoints = static_cast<std::size_t>(points.size());
     if (npoints == 0)
       return;
-    auto seed_end = internal::alloc_device_buffer<int32_t>(queue, npoints, allocator);
     const auto* is_seed = points.is_seed().data();
-    internal::algorithm::inclusive_scan(queue, is_seed, is_seed + npoints, seed_end.data());
+    internal::algorithm::inclusive_scan(
+        queue, is_seed, is_seed + npoints, points.cluster_index().data());
+    const Idx grid_size = nostd::ceil_div(npoints, block_size);
+    alpaka::exec<TAcc>(
+        queue, clue::make_workdiv<TAcc>(grid_size, block_size), KernelRankSeeds{}, points);
+  }
+
+  // Writes the seeds in the seed array in the order of their cluster indexes, and with events also
+  // the batch item of each seed, so that the seed array agrees with the cluster indexes of
+  // rankSeeds. It must run after rankSeeds.
+  template <concepts::accelerator TAcc,
+            concepts::queue TQueue,
+            std::size_t Ndim,
+            std::floating_point TData>
+  inline void seedsFromRanks(TQueue& queue,
+                             std::size_t block_size,
+                             clue::internal::SeedArray<>& seeds,
+                             PointsView<Ndim, TData> points,
+                             int32_t* events = nullptr,
+                             const std::size_t* event_offsets = nullptr,
+                             std::size_t batch_size = 0) {
+    const auto npoints = static_cast<std::size_t>(points.size());
+    if (npoints == 0)
+      return;
     const Idx grid_size = nostd::ceil_div(npoints, block_size);
     alpaka::exec<TAcc>(queue,
                        clue::make_workdiv<TAcc>(grid_size, block_size),
-                       KernelOrderSeeds{},
+                       KernelSeedsFromRanks{},
                        points,
-                       seed_end.data(),
                        seeds.data(),
                        events,
                        event_offsets,
                        batch_size);
-    // seed_end is released at the end of the scope: the kernel must have finished
-    alpaka::wait(queue);
   }
 
   template <concepts::accelerator TAcc,

@@ -473,7 +473,8 @@ void Clusterer<Ndim, DataType, AllocatorType, Reproducible>::make_clusters_impl(
   detail::findClusterSeeds<internal::Acc>(
       queue, work_division, m_seeds.value(), dev_points.view(), m_min_density);
   if constexpr (Reproducible) {
-    detail::orderSeeds<internal::Acc>(queue, block_size, m_seeds.value(), dev_points.view());
+    detail::rankSeeds<internal::Acc>(queue, block_size, dev_points.view());
+    detail::seedsFromRanks<internal::Acc>(queue, block_size, m_seeds.value(), dev_points.view());
   }
 
   detail::assignPointsToClusters<internal::Acc>(
@@ -557,14 +558,14 @@ void Clusterer<Ndim, DataType, AllocatorType, Reproducible>::make_clusters_batch
   detail::reorderSeedsBatchWise<internal::Acc>(
       queue, m_seeds.value(), m_event_associations.value(), m_allocator);
   if constexpr (Reproducible) {
-    detail::orderSeeds<internal::Acc>(queue,
-                                      block_size,
-                                      m_seeds.value(),
-                                      dev_points.view(),
-                                      m_event_associations->data(),
-                                      d_event_offsets.data(),
-                                      batch_size,
-                                      m_allocator);
+    detail::rankSeeds<internal::Acc>(queue, block_size, dev_points.view());
+    detail::seedsFromRanks<internal::Acc>(queue,
+                                          block_size,
+                                          m_seeds.value(),
+                                          dev_points.view(),
+                                          m_event_associations->data(),
+                                          d_event_offsets.data(),
+                                          batch_size);
   }
 
   detail::assignPointsToClusters<internal::Acc>(

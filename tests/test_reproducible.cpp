@@ -332,8 +332,11 @@ TEST_CASE("The association maps of the reproducible mode are sorted and the same
     const auto seed_flags = from_device(queue, d_points.view().is_seed().data(), data.n);
     std::vector<int32_t> seed_of_cluster(offsets.size() - 1, -1);
     for (auto i = 0; i < data.n; ++i) {
-      if (seed_flags[i])
+      if (seed_flags[i]) {
+        REQUIRE(ids[i] >= 0);
+        REQUIRE(ids[i] < static_cast<int>(seed_of_cluster.size()));
         seed_of_cluster[ids[i]] = i;
+      }
     }
     const auto& [item_offsets, item_clusters] = items;
     REQUIRE(item_offsets.size() == sizes.size() + 1);
@@ -343,6 +346,8 @@ TEST_CASE("The association maps of the reproducible mode are sorted and the same
       const auto end_point = first_point + static_cast<int32_t>(sizes[e]);
       for (auto k = item_offsets[e]; k < item_offsets[e + 1]; ++k) {
         CHECK(item_clusters[k] == next_cluster);
+        REQUIRE(item_clusters[k] >= 0);
+        REQUIRE(item_clusters[k] < static_cast<int32_t>(seed_of_cluster.size()));
         const auto seed = seed_of_cluster[item_clusters[k]];
         CHECK(seed >= first_point);
         CHECK(seed < end_point);

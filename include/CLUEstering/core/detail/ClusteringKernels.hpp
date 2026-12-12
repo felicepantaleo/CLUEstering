@@ -13,6 +13,7 @@
 #include "CLUEstering/data_structures/internal/TilesView.hpp"
 #include "CLUEstering/detail/make_array.hpp"
 #include "CLUEstering/detail/concepts.hpp"
+#include "CLUEstering/internal/algorithm/scan/scan.hpp"
 #include "CLUEstering/internal/alpaka/default_allocator.hpp"
 #include "CLUEstering/internal/alpaka/work_division.hpp"
 #include "CLUEstering/internal/nostd/ceil_div.hpp"
@@ -351,6 +352,40 @@ namespace detail {
     }
   };
 
+  // Per seed: writes it at its rank among the seeds in point order, and its batch item if events
+  // is not null. seed_end is the inclusive scan of is_seed. event_offsets holds batch_size + 1
+  // offsets.
+  struct KernelOrderSeeds {
+    template <typename TAcc, std::size_t Ndim, std::floating_point TData>
+    ALPAKA_FN_ACC void operator()(const TAcc& acc,
+                                  PointsView<Ndim, TData> points,
+                                  const int32_t* seed_end,
+                                  int32_t* seeds,
+                                  int32_t* events,
+                                  const std::size_t* event_offsets,
+                                  std::size_t batch_size) const {
+      for (auto i : alpaka::uniformElements(acc, points.size())) {
+        if (!points.is_seed()[i])
+          continue;
+        const auto rank = seed_end[i] - 1;
+        seeds[rank] = static_cast<int32_t>(i);
+        if (events != nullptr) {
+          // the batch item e such that event_offsets[e] <= i < event_offsets[e + 1]
+          std::size_t lo = 0;
+          std::size_t hi = batch_size;
+          while (hi - lo > 1) {
+            const auto mid = lo + (hi - lo) / 2;
+            if (event_offsets[mid] <= static_cast<std::size_t>(i))
+              lo = mid;
+            else
+              hi = mid;
+          }
+          events[rank] = static_cast<int32_t>(lo);
+        }
+      }
+    }
+  };
+
   using WorkDiv = clue::WorkDiv<clue::Dim1D>;
 
   template <concepts::accelerator TAcc,
@@ -425,6 +460,42 @@ namespace detail {
                                std::remove_cv_t<TData> min_density) {
     alpaka::exec<TAcc>(
         queue, work_division, KernelFindClusters{}, seeds.view(), points, min_density);
+  }
+
+  // Puts the seeds in point order, so that the cluster indexes do not depend on the order in which
+  // the threads find the seeds. With events, also the batch item of each seed. It must run after
+  // the seeds are found and before the points are assigned to the clusters.
+  template <concepts::accelerator TAcc,
+            concepts::queue TQueue,
+            std::size_t Ndim,
+            std::floating_point TData,
+            concepts::allocator TAllocator = DefaultAllocator>
+  inline void orderSeeds(TQueue& queue,
+                         std::size_t block_size,
+                         clue::internal::SeedArray<>& seeds,
+                         PointsView<Ndim, TData> points,
+                         int32_t* events = nullptr,
+                         const std::size_t* event_offsets = nullptr,
+                         std::size_t batch_size = 0,
+                         const TAllocator& allocator = TAllocator{}) {
+    const auto npoints = static_cast<std::size_t>(points.size());
+    if (npoints == 0)
+      return;
+    auto seed_end = internal::alloc_device_buffer<int32_t>(queue, npoints, allocator);
+    const auto* is_seed = points.is_seed().data();
+    internal::algorithm::inclusive_scan(queue, is_seed, is_seed + npoints, seed_end.data());
+    const Idx grid_size = nostd::ceil_div(npoints, block_size);
+    alpaka::exec<TAcc>(queue,
+                       clue::make_workdiv<TAcc>(grid_size, block_size),
+                       KernelOrderSeeds{},
+                       points,
+                       seed_end.data(),
+                       seeds.data(),
+                       events,
+                       event_offsets,
+                       batch_size);
+    // seed_end is released at the end of the scope: the kernel must have finished
+    alpaka::wait(queue);
   }
 
   template <concepts::accelerator TAcc,

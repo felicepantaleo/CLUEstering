@@ -187,8 +187,6 @@ public:
   /// @return A Containers object
   Containers extract() const;
 
-  /// @brief Get the constant view of the association map
-  /// @return A const reference to the AssociationMapView
   /// @brief Sort the values of each bin in increasing order
   ///
   /// The device fill places the values of a bin in the order in which the threads reach an atomic
@@ -204,6 +202,8 @@ public:
             concepts::allocator TAllocator = DefaultAllocator>
   ALPAKA_FN_HOST void sort_values(TQueue& queue, const TAllocator& allocator = TAllocator{});
 
+  /// @brief Get the constant view of the association map
+  /// @return A const reference to the AssociationMapView
   const AssociationMapView& view() const;
   /// @brief Get the view of the association map
   /// @return A reference to the AssociationMapView

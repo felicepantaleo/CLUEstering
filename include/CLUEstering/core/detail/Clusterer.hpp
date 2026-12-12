@@ -555,9 +555,12 @@ void Clusterer<Ndim, DataType, AllocatorType, Reproducible>::make_clusters_batch
                                                    m_event_associations->view(),
                                                    block_size);
 
-  detail::reorderSeedsBatchWise<internal::Acc>(
-      queue, m_seeds.value(), m_event_associations.value(), m_allocator);
-  if constexpr (Reproducible) {
+  // In the reproducible mode seedsFromRanks writes the seeds and their batch items in the order of
+  // the points, which is also the order of the batch items.
+  if constexpr (!Reproducible) {
+    detail::reorderSeedsBatchWise<internal::Acc>(
+        queue, m_seeds.value(), m_event_associations.value(), m_allocator);
+  } else {
     detail::rankSeeds<internal::Acc>(queue, block_size, dev_points.view());
     detail::seedsFromRanks<internal::Acc>(queue,
                                           block_size,

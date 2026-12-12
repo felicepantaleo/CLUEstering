@@ -10,6 +10,7 @@ CLUEstering Documentation
    getting-started.rst
    batched-clustering.rst
    external-allocators.rst
+   reproducible-mode.rst
    cpp/index.rst
    python/index.rst
 

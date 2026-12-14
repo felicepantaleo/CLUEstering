@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <alpaka/alpaka.hpp>
 #include <type_traits>
+#include <utility>
 
 CLUE_NAMESPACE_BEGIN
 namespace internal {
@@ -169,13 +170,24 @@ namespace internal {
 
     /// @brief Read-only description of the tiles as a spatial grid, from the host geometry
     ALPAKA_FN_HOST auto spatialGrid() const {
-      SpatialGrid<Ndim, value_type, TDev> data{.cells = m_assoc,
-                                               .min = {},
-                                               .max = {},
-                                               .cell_size = m_grid.tilesizes,
-                                               .n_cells = m_grid.nperdim,
-                                               .periodic = {},
-                                               .batch_size = m_batch_size};
+      return SpatialGrid<Ndim, value_type, TDev>{geometry(), m_assoc};
+    }
+
+    /// @brief Move the cell associations into a spatial grid that owns them
+    ///
+    /// The tiles must not be used after this call.
+    ALPAKA_FN_HOST auto releaseSpatialGrid() && {
+      return OwnedSpatialGrid<Ndim, value_type, TDev>{geometry(), std::move(m_assoc)};
+    }
+
+  private:
+    ALPAKA_FN_HOST SpatialGridGeometry<Ndim, value_type> geometry() const {
+      SpatialGridGeometry<Ndim, value_type> data{.min = {},
+                                                 .max = {},
+                                                 .cell_size = m_grid.tilesizes,
+                                                 .n_cells = m_grid.nperdim,
+                                                 .periodic = {},
+                                                 .batch_size = m_batch_size};
       for (auto dim = 0u; dim != Ndim; ++dim) {
         data.min[dim] = m_host_extremes.min(dim);
         data.max[dim] = m_host_extremes.max(dim);
@@ -184,7 +196,6 @@ namespace internal {
       return data;
     }
 
-  private:
     ALPAKA_FN_HOST void setView(int32_t npoints, const TileGrid<Ndim, value_type>& grid) {
       m_grid = grid;
       m_view.indexes = m_assoc.indexes().data();

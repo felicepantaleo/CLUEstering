@@ -4,6 +4,7 @@
 #include "CLUEstering/internal/alpaka/config.hpp"
 #include "CLUEstering/data_structures/AssociationMap.hpp"
 #include "CLUEstering/data_structures/internal/CoordinateExtremes.hpp"
+#include "CLUEstering/data_structures/internal/GridBinning.hpp"
 #include "CLUEstering/data_structures/internal/SearchBox.hpp"
 #include "CLUEstering/detail/make_array.hpp"
 #include "CLUEstering/internal/math/math.hpp"
@@ -39,19 +40,12 @@ namespace internal {
     ALPAKA_FN_ACC inline constexpr auto* wrapped() { return wrapping; }
 
     ALPAKA_FN_ACC inline constexpr auto getBin(TData coord, int dim) const {
-      int coord_bin;
-      if (wrapping[dim]) {
-        coord_bin =
-            static_cast<int>((normalizeCoordinate(coord, dim) - minmax->min(dim)) / tilesizes[dim]);
-      } else {
-        coord_bin = static_cast<int>((coord - minmax->min(dim)) / tilesizes[dim]);
-      }
-
-      // Address the cases of underflow and overflow
-      coord_bin = math::min(coord_bin, nperdim[dim] - 1);
-      coord_bin = math::max(coord_bin, 0);
-
-      return coord_bin;
+      return grid_bin(coord,
+                      minmax->min(dim),
+                      minmax->max(dim),
+                      tilesizes[dim],
+                      nperdim[dim],
+                      static_cast<bool>(wrapping[dim]));
     }
 
     ALPAKA_FN_ACC inline constexpr int getGlobalBin(const TData* coords,
@@ -102,11 +96,7 @@ namespace internal {
 
     // The extremes of a wrapped coordinate are [0, period). The result is in that interval.
     ALPAKA_FN_ACC inline constexpr auto normalizeCoordinate(TData coord, int dim) const {
-      const auto period = minmax->range(dim);
-      auto wrapped = coord - math::floor(coord / period) * period;
-      if (wrapped >= period)
-        wrapped -= period;
-      return wrapped;
+      return wrap_coordinate(coord, minmax->range(dim));
     }
 
     ALPAKA_FN_ACC inline auto distance(const std::array<TData, Ndim + 1>& coord_i,

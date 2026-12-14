@@ -6,7 +6,8 @@ a regular grid of cells and associates each cell with the points it contains. Ot
 running on the same points after the clustering, for instance a second neighbour search or a
 pattern recognition step, may need the same structure. ``clue::Clusterer::getSpatialGrid`` gives
 read-only access to the grid built in the last clustering run, so that it can be used or copied
-without computing it again.
+without computing it again. ``clue::Clusterer::releaseSpatialGrid`` moves the grid out of the
+``Clusterer``, so that it can be kept after the next run without a copy.
 
 This feature is available only in the C++ interface.
 
@@ -66,7 +67,60 @@ the other: the cells of item ``e`` have global indexes from ``e * total`` to
 
    A point lying exactly on the edge between two cells, within rounding error, can be in either of
    the two cells, depending on how the compiler evaluates the division. Code that computes the cell
-   of a point again with this geometry may find the neighbouring cell for such points.
+   of a point again with this geometry may find the neighbouring cell for such points. The
+   ``bin`` and ``cell`` functions of the grid use the same binning as the ``Clusterer``.
+
+Using the grid in a kernel
+--------------------------
+
+``view()`` gives a ``clue::SpatialGridView``, a small trivially copyable struct that can be
+passed to a kernel. It has the geometry and an ``AssociationMapView`` of the cells, and these
+functions:
+
+- ``bin(coord, dim)``: the cell of a coordinate along one dimension;
+- ``cell(coords, item)``: the global index of the cell of a point of batch item ``item``;
+- ``points(cell)``: the indexes of the points in a cell, as a ``std::span``;
+- ``cells_per_item()``: the number of cells of one batch item.
+
+.. code-block:: cpp
+
+    struct KernelNeighbours {
+      template <typename TAcc>
+      ALPAKA_FN_ACC void operator()(const TAcc& acc,
+                                    clue::SpatialGridView<2, float> grid,
+                                    const float* x,
+                                    const float* y,
+                                    int32_t n_points) const {
+        for (auto i : alpaka::uniformElements(acc, n_points)) {
+          for (auto j : grid.points(grid.cell({x[i], y[i]}))) {
+            // j is in the same cell as i
+          }
+        }
+      }
+    };
+
+The view does not own the cells: it is valid as long as the grid it comes from.
+
+Taking the grid out of the Clusterer
+------------------------------------
+
+``releaseSpatialGrid`` returns a ``clue::OwnedSpatialGrid``. It has the same geometry and
+``view()`` as ``clue::SpatialGrid``, and it owns the cell associations: they are moved out of the
+``Clusterer``, not copied.
+
+.. code-block:: cpp
+
+    clue::Clusterer<2> algo(density_radius, min_density);
+    algo.make_clusters(queue, h_points);
+
+    auto grid = algo.releaseSpatialGrid();
+    // the next run does not change grid
+    algo.make_clusters(queue, other_points);
+
+After the release, the ``Clusterer`` has no grid: ``getSpatialGrid`` and ``releaseSpatialGrid``
+throw ``std::runtime_error`` until the next ``make_clusters``. The next run allocates new buffers
+for its grid with the allocator of the ``Clusterer``. With the default allocator, this is a new
+device allocation in every run that follows a release; a caching allocator avoids it.
 
 Copying the cells
 -----------------
@@ -100,7 +154,8 @@ The ``cells`` member refers to the internal buffers of the ``Clusterer``:
 - the next call to ``make_clusters`` overwrites them, so the grid describes only the last run, and
   a copy has to be made before running the clustering again if the grid is needed later;
 - they are freed when the ``Clusterer`` is destroyed, so the ``SpatialGrid`` must not outlive it;
+  use ``releaseSpatialGrid`` to keep the grid after the next run or after the ``Clusterer``;
 - they are filled asynchronously on the queue used for the clustering, so they have to be read on
-  the same queue, or after waiting for it.
+  the same queue, or after waiting for it. This also holds for the grid of ``releaseSpatialGrid``.
 
 The full description of the struct is in the :doc:`C++ API reference <cpp/spatial_grid>`.

@@ -352,6 +352,22 @@ template <std::size_t Ndim,
           std::floating_point DataType,
           concepts::allocator AllocatorType,
           bool Reproducible>
+inline OwnedSpatialGrid<Ndim,
+                        typename Clusterer<Ndim, DataType, AllocatorType, Reproducible>::value_type,
+                        Device>
+Clusterer<Ndim, DataType, AllocatorType, Reproducible>::releaseSpatialGrid() {
+  if (!m_tiles.has_value()) {
+    throw std::runtime_error("The spatial grid is not available. Please run make_clusters first.");
+  }
+  auto grid = std::move(*m_tiles).releaseSpatialGrid();
+  m_tiles.reset();
+  return grid;
+}
+
+template <std::size_t Ndim,
+          std::floating_point DataType,
+          concepts::allocator AllocatorType,
+          bool Reproducible>
 template <std::floating_point InputType>
 inline auto Clusterer<Ndim, DataType, AllocatorType, Reproducible>::getSeeds(
     Queue& queue, clue::PointsDevice<Ndim, InputType>& d_points) {

@@ -363,6 +363,18 @@ public:
   /// clustering run
   SpatialGrid<Ndim, value_type, Device> getSpatialGrid() const;
 
+  /// @brief Take the spatial grid built in the last clustering run out of the Clusterer
+  ///
+  /// The cell associations are moved, not copied, into the returned grid, which owns them. The
+  /// next clustering run allocates new buffers with the allocator of the Clusterer, and does not
+  /// change the returned grid.
+  ///
+  /// @return The cell-to-points associations and the geometry of the grid, see OwnedSpatialGrid
+  /// @throws std::runtime_error If make_clusters has not been run since the last release
+  /// @note The cells are filled asynchronously on the clustering queue. Read them on that same
+  /// queue, or wait for it first.
+  OwnedSpatialGrid<Ndim, value_type, Device> releaseSpatialGrid();
+
   /// @brief Get the seeds of the clusters found by the last clustering run on the device points
   ///
   /// @param queue The queue used for the computation
